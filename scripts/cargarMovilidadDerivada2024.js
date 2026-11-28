@@ -4,6 +4,7 @@
  * hub para el empalme de 2024:
  *   - movilidadEmpalme27426Dnu       en 2024-07 (Galletta con empalme 70/30)
  *   - movilidadAguirreIpcTrimestral  en 2024-03 y 2024-06 (Aguirre trimestral)
+ *   - movilidadLey27426EneMar2024    en 2024-06 (empalme de Amayo; sin grilla de BlueCorp, se controla contra el cálculo de la-research)
  * Fórmulas y referencias: server/services/scrapers/previsional/movilidadDerivada2024.js.
  *
  * Antes de escribir se calibra contra los coeficientes que resultan de las liquidaciones de BlueCorp del 23/11/2026:
@@ -12,18 +13,18 @@
  * Uso (no depende del logger ni del .env de este repo: alcanza con URLDB en el entorno):
  *   node scripts/cargarMovilidadDerivada2024.js              # en seco
  *   node scripts/cargarMovilidadDerivada2024.js --apply
- *   node scripts/cargarMovilidadDerivada2024.js --revertir   # quita los dos campos (en seco; con --apply, escribe)
+ *   node scripts/cargarMovilidadDerivada2024.js --revertir   # quita los tres campos (en seco; con --apply, escribe)
  */
 require('dotenv').config();
 const mongoose = require('mongoose');
 const path = require('path');
 // El script se puede correr copiado fuera del repo (MODULO=/ruta/al/movilidadDerivada2024.js)
-const { calcularCoeficientes, calibrar } = require(process.env.MODULO || path.join(__dirname, '../server/services/scrapers/previsional/movilidadDerivada2024.js'));
+const { calcularCoeficientes, calibrar, calcularCoeficienteAmayo } = require(process.env.MODULO || path.join(__dirname, '../server/services/scrapers/previsional/movilidadDerivada2024.js'));
 
 const args = process.argv.slice(2);
 const APPLY = args.includes('--apply');
 const REVERTIR = args.includes('--revertir');
-const CAMPOS = ['movilidadEmpalme27426Dnu', 'movilidadAguirreIpcTrimestral'];
+const CAMPOS = ['movilidadEmpalme27426Dnu', 'movilidadAguirreIpcTrimestral', 'movilidadLey27426EneMar2024'];
 const sig = (p) => { const [a, m] = p.split('-').map(Number); return m === 12 ? `${a + 1}-01` : `${a}-${String(m + 1).padStart(2, '0')}`; };
 const rango = (p) => ({ $gte: new Date(`${p}-01T00:00:00.000Z`), $lt: new Date(`${sig(p)}-01T00:00:00.000Z`) });
 
@@ -49,15 +50,15 @@ const rango = (p) => ({ $gte: new Date(`${p}-01T00:00:00.000Z`), $lt: new Date(`
 	console.log('Series oficiales (indicesmensuales):');
 	for (const p of ['2023-09', '2023-12', '2024-03', '2024-04']) console.log(`  ${p}  ipc ${ipc[p]}  ripte ${ripte[p]}`);
 
-	const res = calibrar(calcularCoeficientes(ipc, ripte));
-	console.log('\nCoeficientes y calibración contra BlueCorp (tolerancia 0,000001):');
+	const res = [...calibrar(calcularCoeficientes(ipc, ripte)), calcularCoeficienteAmayo(ipc, ripte)];
+	console.log('\nCoeficientes y calibración contra BlueCorp (el de Amayo, contra el cálculo de la-research; tolerancia 0,000001):');
 	const plan = [];
 	for (const c of res) {
 		const d = await dp.findOne({ fecha: rango(c.periodo) }, { projection: { fecha: 1, movilidadGeneral: 1, [c.campo]: 1 } });
 		plan.push({ ...c, id: d && d._id, actual: d ? d[c.campo] : undefined });
 		console.log(`  ${c.periodo}  ${c.campo} = ${c.valor.toFixed(8)}  (${c.formula})  BlueCorp ${c.referencia.toFixed(8)}  dif ${c.diferencia.toExponential(2)}  ${c.ok ? 'ok' : 'DIFIERE'}  · aumento general del mes ${d ? d.movilidadGeneral : '—'}  · actual: ${d ? (d[c.campo] ?? 'sin dato') : 'SIN DOCUMENTO'}`);
 	}
-	if (res.some((c) => !c.ok)) { console.error('\nLa fórmula no reproduce los coeficientes de BlueCorp: no se escribe nada.'); await conn.close(); process.exit(1); }
+	if (res.some((c) => !c.ok)) { console.error('\nLa fórmula no reproduce los coeficientes de referencia: no se escribe nada.'); await conn.close(); process.exit(1); }
 	const sinDoc = plan.filter((x) => !x.id);
 	if (sinDoc.length) { console.error(`\nFaltan documentos de datosprevisionales para: ${sinDoc.map((x) => x.periodo).join(', ')} — no se escribe nada.`); await conn.close(); process.exit(1); }
 	const cambios = plan.filter((x) => x.actual !== x.valor);
