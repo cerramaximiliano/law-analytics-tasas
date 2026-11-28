@@ -57,4 +57,24 @@ function calibrar(coeficientes) {
 	});
 }
 
-module.exports = { calcularCoeficientes, calibrar, REFERENCIA_BLUECORP, TOLERANCIA };
+/**
+ * Coeficiente del empalme de "Amayo" (CFSS Sala II, 27/11/2026, CSS 52680/2025, punto 5° IV del resolutorio):
+ * `movilidadLey27426EneMar2024` (2024-06), la variación de la ley 27.426 para enero–marzo de 2024, 70 % de la del IPC
+ * + 30 % de la del RIPTE de diciembre de 2023 a marzo de 2024. El hub la compara con lo que dio el art. 4 del DNU
+ * 274/24 en abril y mayo. Va aparte de `calcularCoeficientes` porque BlueCorp no ofrece esta pauta: no hay grilla con
+ * la que calibrar. La referencia es el cálculo de la-research con las series de datos.gob.ar (28/11/2026).
+ */
+const REFERENCIA_AMAYO = { periodo: '2024-06', campo: 'movilidadLey27426EneMar2024', valor: 1.49858322 };
+
+/** @returns {{periodo, campo, valor, formula, referencia, diferencia, ok}} */
+function calcularCoeficienteAmayo(ipc, ripte) {
+	const pide = (serie, nombre, p) => {
+		if (!(serie[p] > 0)) throw new Error(`falta ${nombre} ${p} en indicesmensuales`);
+		return serie[p];
+	};
+	const valor = r8(1 + 0.7 * (pide(ipc, 'ipc', '2024-03') / pide(ipc, 'ipc', '2023-12') - 1) + 0.3 * (pide(ripte, 'ripte', '2024-03') / pide(ripte, 'ripte', '2023-12') - 1));
+	const diferencia = Math.abs(valor - REFERENCIA_AMAYO.valor);
+	return { periodo: REFERENCIA_AMAYO.periodo, campo: REFERENCIA_AMAYO.campo, valor, formula: '1 + 70 % var. IPC + 30 % var. RIPTE, 12/2023 a 3/2024', referencia: REFERENCIA_AMAYO.valor, diferencia, ok: diferencia <= TOLERANCIA };
+}
+
+module.exports = { calcularCoeficientes, calibrar, calcularCoeficienteAmayo, REFERENCIA_BLUECORP, REFERENCIA_AMAYO, TOLERANCIA };
