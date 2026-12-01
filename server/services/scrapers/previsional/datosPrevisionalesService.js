@@ -252,9 +252,12 @@ function parsearResolucionAnses(html) {
 	}
 
 	// Disposición de la Subsecretaría de Seguridad Social con los índices de actualización de remuneraciones que cita la
-	// resolución (Dec. 807/16, ley 27.260): confirma el trimestre del índice remLey27260 (haberCajaActualizacionService)
-	const disp = texto.match(/SUBSECRETAR[IÍ]A DE SEGURIDAD SOCIAL,? por Disposici[oó]n N[°º]?\s*DI-(\d{4})-(\d+)-APN-SSSS#\w+,? (?:de fecha|del) (\d{1,2}) de (\w+) de (\d{4})/i);
-	if (disp && periodo(disp[4], disp[5])) r.disposicionIndices = { norma: `Disposición ${Number(disp[2])}/${disp[1]} SUBSECRETARIA DE SEGURIDAD SOCIAL`, fecha: `${periodo(disp[4], disp[5])}-${disp[3].padStart(2, '0')}` };
+	// resolución (Dec. 807/16, ley 27.260): confirma el trimestre del índice remLey27260 (haberCajaActualizacionService).
+	// El sufijo SSSS identifica a la Subsecretaría. Se toma la primera cita con fecha: la Res. 304/2026 escribe
+	// "DI-2026-10-APNSSSS" en los considerandos y la 327/2026 omite ahí la fecha; el VISTO trae la forma completa.
+	const disp = [...texto.matchAll(/Disposici[oó]n N[°º]?\s*DI-(\d{4})-(\d+)-APN-?SSSS#\w+,? (?:de fecha|del) (\d{1,2}) de (\w+) de (\d{4})/gi)]
+		.find((m) => periodo(m[4], m[5]));
+	if (disp) r.disposicionIndices = { norma: `Disposición ${Number(disp[2])}/${disp[1]} SUBSECRETARIA DE SEGURIDAD SOCIAL`, fecha: `${periodo(disp[4], disp[5])}-${disp[3].padStart(2, '0')}` };
 
 	if (!r.norma) r.errores.push('no se encontró el número de resolución');
 	if (!r.mes) r.errores.push('no se encontró el mes de vigencia');
@@ -590,14 +593,30 @@ function diffMes(existente, propuesto) {
 
 // ─── Descarga ────────────────────────────────────────────────────────────────
 
-async function descargar(url, { metodo = 'get', datos, intentos = 3 } = {}) {
+/**
+ * @param {object} [o]
+ * @param {object} [o.sesion] - { cookies: {} }: se envían y se actualizan con Set-Cookie (la paginación de las
+ *   búsquedas de InfoLeg vive en la sesión JSESSIONID)
+ */
+async function descargar(url, { metodo = 'get', datos, intentos = 3, sesion } = {}) {
 	let ultimo;
 	for (let i = 1; i <= intentos; i++) {
 		try {
+			const cookie = sesion ? Object.entries(sesion.cookies).map(([k, v]) => `${k}=${v}`).join('; ') : '';
 			const resp = await axios({
 				method: metodo, url, data: datos, responseType: 'arraybuffer', timeout: 60000,
-				headers: { 'User-Agent': 'Mozilla/5.0 (law-analytics)', ...(datos ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}) },
+				headers: {
+					'User-Agent': 'Mozilla/5.0 (law-analytics)',
+					...(datos ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}),
+					...(cookie ? { Cookie: cookie } : {}),
+				},
 			});
+			if (sesion) {
+				for (const c of resp.headers['set-cookie'] || []) {
+					const m = /^([^=;]+)=([^;]*)/.exec(c);
+					if (m) sesion.cookies[m[1].trim()] = m[2];
+				}
+			}
 			return Buffer.from(resp.data).toString('latin1'); // InfoLeg sirve ISO-8859-1
 		} catch (e) {
 			ultimo = e;
@@ -611,6 +630,37 @@ const urlNorma = (id) => {
 	const base = Math.floor(id / 5000) * 5000;
 	return `${INFOLEG}/anexos/${base}-${base + 4999}/${id}/norma.htm`;
 };
+
+/** "Cantidad de Normas Encontradas: 189 en 4 páginas" → { total: 189, paginas: 4 } (una sola página no dice "en N"). */
+function paginasBusqueda(html) {
+	const m = /Cantidad de Normas Encontradas:\s*(\d+)(?:\s*en\s*(\d+)\s*p[aá]gina)?/i.exec(htmlATexto(html));
+	return m ? { total: Number(m[1]), paginas: m[2] ? Number(m[2]) : 1 } : { total: 0, paginas: 1 };
+}
+
+const MAX_PAGINAS_BUSQUEDA = 20;
+
+/**
+ * POST a buscarNormas.do y recorre todas las páginas (50 filas cada una). Las páginas 2… se piden en la misma sesión con
+ * desplazamiento=AP&irAPagina=N, como el paginador de InfoLeg. Antes solo se leía la primera: la búsqueda de texto
+ * "bono extraordinario previsional" de 2024 trae 189 normas en 4 páginas.
+ * @returns {Promise<{filas: Array, html: string}>} html de la primera página (para detectar rechazos)
+ */
+async function buscarNormas(datos) {
+	const url = `${INFOLEG}/buscarNormas.do`;
+	const sesion = { cookies: {} };
+	const html = await descargar(url, { metodo: 'post', datos, sesion });
+	const filas = parsearListaInfoleg(html);
+	const { total, paginas } = paginasBusqueda(html);
+	if (paginas > MAX_PAGINAS_BUSQUEDA) throw new Error(`InfoLeg devolvió ${total} normas en ${paginas} páginas (máximo ${MAX_PAGINAS_BUSQUEDA}): ${datos}`);
+	for (let p = 2; p <= paginas; p++) {
+		await esperar(150);
+		const pagina = parsearListaInfoleg(await descargar(url, { metodo: 'post', datos: `desplazamiento=AP&irAPagina=${p}`, sesion }));
+		if (!pagina.length) throw new Error(`InfoLeg: la página ${p} de ${paginas} vino vacía (${datos})`);
+		filas.push(...pagina);
+	}
+	if (filas.length < total) throw new Error(`InfoLeg: se leyeron ${filas.length} de ${total} normas (${datos})`);
+	return { filas, html };
+}
 
 async function listarVinculos(id) {
 	return parsearListaInfoleg(await descargar(`${INFOLEG}/verVinculos.do?modo=2&id=${id}`));
@@ -634,7 +684,7 @@ async function buscarPorDependencia(dependencia, desde, hasta = moment()) {
 		if (/consulta m[aá]s espec[ií]fica/i.test(htmlATexto(html))) {
 			throw new Error(`InfoLeg rechazó la búsqueda de la dependencia ${dependencia} (${d.format('YYYY-MM-DD')} a ${h.format('YYYY-MM-DD')}): pide una consulta más específica`);
 		}
-		filas.push(...parsearListaInfoleg(html));
+		filas.push(...(paginasBusqueda(html).paginas > 1 ? (await buscarNormas(datos)).filas : parsearListaInfoleg(html)));
 	}
 	return filas;
 }
@@ -645,8 +695,9 @@ async function buscarDecretosBono(desde, hasta = moment()) {
 	for (let anio = moment(desde).year(); anio <= moment(hasta).year(); anio++) {
 		for (const texto of TEXTOS_BUSQUEDA_BONO) {
 			const datos = new URLSearchParams({ tipoNorma: '2', numero: '', anioSancion: String(anio), texto, dependencia: '' }).toString();
-			const html = await descargar(`${INFOLEG}/buscarNormas.do`, { metodo: 'post', datos });
-			for (const f of parsearListaInfoleg(html)) if (clasificarFila(f) === 'bono') filas.set(f.id, f);
+			const { filas: encontradas, html } = await buscarNormas(datos);
+			if (/consulta m[aá]s espec[ií]fica/i.test(htmlATexto(html))) throw new Error(`InfoLeg rechazó la búsqueda de decretos "${texto}" (${anio}): pide una consulta más específica`);
+			for (const f of encontradas) if (clasificarFila(f) === 'bono') filas.set(f.id, f);
 			await esperar(150);
 		}
 	}
@@ -872,7 +923,7 @@ async function runTareaSincronizacion({ destinatario = 'soporte@lawanalytics.app
 module.exports = {
 	// puras
 	htmlATexto, parsearMonto, parsearListaInfoleg, clasificarFila, parsearResolucionAnses, parsearDecretoBono,
-	parsearResolucionSmvm, reemplazarTramos, mesesConAnio, smvmVigente, construirPropuesta, diffMes, textoInforme, urlNorma,
+	parsearResolucionSmvm, reemplazarTramos, mesesConAnio, paginasBusqueda, smvmVigente, construirPropuesta, diffMes, textoInforme, urlNorma,
 	// red / base
 	escalonesBono, obtenerNormas, buscarPorDependencia, buscarDecretosBono, listarVinculos, sincronizarDatosPrevisionales, revertir, runTareaSincronizacion, claveError, asuntoAviso,
 	CAMPOS, DEFAULTS_MES_NUEVO,

@@ -222,6 +222,21 @@ describe('datosPrevisionales - disposición de índices de remuneraciones citada
 		assert.deepStrictEqual(s.parsearResolucionAnses(fixture('anses-res-284-2026.htm')).disposicionIndices, { norma: 'Disposición 10/2026 SUBSECRETARIA DE SEGURIDAD SOCIAL', fecha: '2026-08-10' });
 		assert.deepStrictEqual(s.parsearResolucionAnses(fixture('anses-res-317-2025.htm')).disposicionIndices, { norma: 'Disposición 19/2025 SUBSECRETARIA DE SEGURIDAD SOCIAL', fecha: '2025-08-12' });
 	});
+	it('Res. 304/2026 (errata "APNSSSS" en los considerandos) y 327/2026 (sin fecha en los considerandos): se lee del VISTO', () => {
+		assert.deepStrictEqual(s.parsearResolucionAnses(fixture('anses-res-304-2026.htm')).disposicionIndices, { norma: 'Disposición 10/2026 SUBSECRETARIA DE SEGURIDAD SOCIAL', fecha: '2026-08-10' });
+		const r = s.parsearResolucionAnses(fixture('anses-res-327-2026.htm'));
+		assert.deepStrictEqual(r.disposicionIndices, { norma: 'Disposición 15/2026 SUBSECRETARIA DE SEGURIDAD SOCIAL', fecha: '2026-10-30' });
+		assert.strictEqual(r.norma, 'Resolución 327/2026');
+		assert.strictEqual(r.mes, '2026-12');
+		assert.strictEqual(r.movilidadPct, 2.17);
+		assert.strictEqual(r.haberMinimo, 453796.7);
+		assert.strictEqual(r.haberMaximo, 3053622.04);
+		assert.strictEqual(r.baseImponibleMinima, 152838.61);
+		assert.strictEqual(r.baseImponibleMaxima, 4967183.95);
+		assert.strictEqual(r.pbu, 207591.27);
+		assert.strictEqual(r.puam, 363037.36);
+		assert.deepStrictEqual(r.errores, []);
+	});
 	it('una resolución sin la cita no trae disposición (Res. 62/2024)', () => {
 		assert.strictEqual(s.parsearResolucionAnses(fixture('anses-res-62-2024.htm')).disposicionIndices, undefined);
 	});
@@ -318,5 +333,14 @@ describe('datosPrevisionales - aviso de la tarea programada', () => {
 		assert.strictEqual(s.claveError(e), s.claveError({ ...e }));
 		assert.notStrictEqual(s.claveError(e), s.claveError({ ...e, errores: ['otro'] }));
 		assert.strictEqual(s.claveError({ norma: 'búsqueda SMVM', id: null, errores: ['x'] }), 'búsqueda SMVM|x');
+	});
+});
+
+describe('datosPrevisionales - paginación de búsquedas de InfoLeg', () => {
+	it('lee total y páginas del encabezado de resultados', () => {
+		assert.deepStrictEqual(s.paginasBusqueda('<p>Cantidad de Normas Encontradas: 189 en 4 p&aacute;ginas.</p>'), { total: 189, paginas: 4 });
+		assert.deepStrictEqual(s.paginasBusqueda('<p>Cantidad de Normas Encontradas: 50 en 1 página.</p>'), { total: 50, paginas: 1 });
+		assert.deepStrictEqual(s.paginasBusqueda('<p>Cantidad de Normas Encontradas: 3</p>'), { total: 3, paginas: 1 });
+		assert.deepStrictEqual(s.paginasBusqueda('<p>sin resultados</p>'), { total: 0, paginas: 1 });
 	});
 });
