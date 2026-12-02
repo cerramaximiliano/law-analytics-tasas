@@ -50,6 +50,27 @@ const SERIES_MENSUALES = {
 		origen: 'datosgob', id: '58.1_MP_0_M_24', tipo: 'valor', tipoIndice: 'valorMensual',
 		descripcion: 'Haber mínimo previsional', fuente: 'datos.gob.ar 58.1_MP_0_M_24', desde: '1994-01-01',
 	},
+	// Índice de salarios de INDEC (nivel general, base octubre 2016). Lo usa la movilidad «salarios INDEC semestral» del
+	// haber reajustado: el índice del mes sobre el de seis meses antes reproduce los coeficientes de BlueCorp en 19 de 19
+	// semestres de 7/2017 a 7/2026. No es una tasa: no lleva TasasConfig.
+	salariosIndec: {
+		origen: 'datosgob', id: '149.1_TL_INDIIOS_OCTU_0_21', tipo: 'nivel', tipoIndice: 'indiceMensual', sinConfig: true,
+		descripcion: 'Índice de salarios, nivel general (INDEC, base oct-2016 = 100)',
+		fuente: 'datos.gob.ar 149.1_TL_INDIIOS_OCTU_0_21', desde: '2016-10-01', provisoriosUltimos: 1,
+	},
+	// Dólar mayorista (Com. A 3500): el BCRA lo publica por día. BlueCorp arma su índice «Dólar Mayorista Com A 3500
+	// BCRA» con el primer valor del mes hasta 2/2019 y desde 2025, y con el promedio del mes de 3/2019 a 12/2024
+	// (contrastado mes a mes con un cálculo suyo del 02/12/2026). Se guardan las dos series. No son tasas: sin TasasConfig.
+	dolarMayorista: {
+		origen: 'bcra', id: '5', tipo: 'nivel', tipoIndice: 'indiceMensual', sinConfig: true, agregacion: 'primeroDelMes',
+		descripcion: 'Dólar mayorista, Com. A 3500 (BCRA), primer valor del mes',
+		fuente: 'BCRA API variable 5', desde: '2002-03-01',
+	},
+	dolarMayoristaPromedio: {
+		origen: 'bcra', id: '5', tipo: 'nivel', tipoIndice: 'indiceMensual', sinConfig: true, agregacion: 'promedioDelMes',
+		descripcion: 'Dólar mayorista, Com. A 3500 (BCRA), promedio del mes',
+		fuente: 'BCRA API variable 5', desde: '2002-03-01', provisoriosUltimos: 1,
+	},
 };
 
 const httpsAgent = new https.Agent({ rejectUnauthorized: false });
@@ -92,13 +113,57 @@ function completarValoresVigentes(datos) {
 	return out;
 }
 
-/** @returns {Array<{periodo:string, valor:number}>} */
+/**
+ * Serie diaria → promedio simple de los valores publicados en cada mes (6 decimales). Función pura.
+ * @param {Array<{periodo:string, valor:number, fecha:string}>} diarios
+ * @returns {Array<{periodo:string, valor:number}>}
+ */
+function promedioDelMes(diarios) {
+	const porMes = new Map();
+	for (const d of diarios) {
+		if (!d || !d.fecha || !Number.isFinite(d.valor)) continue;
+		const m = porMes.get(d.periodo) || { suma: 0, n: 0 };
+		m.suma += d.valor;
+		m.n += 1;
+		porMes.set(d.periodo, m);
+	}
+	return [...porMes.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([periodo, m]) => ({ periodo, valor: Math.round((m.suma / m.n) * 1e6) / 1e6 }));
+}
+
+/**
+ * Variable del BCRA entre dos fechas, del dato más viejo al más nuevo. La API devuelve hasta 3.000 filas por pedido:
+ * las series diarias largas se leen por páginas.
+ * @returns {Array<{periodo:string, valor:number, fecha:string}>}
+ */
 async function leerBCRA(id, desde, hasta) {
-	const url = `https://api.bcra.gob.ar/estadisticas/v4.0/monetarias/${id}?desde=${desde}&hasta=${hasta}&limit=3000`;
-	const resp = await conReintentos(() => axios.get(url, { headers: { Accept: 'application/json' }, httpsAgent, timeout: 30000 }));
-	const r = resp.data.results || [];
-	const detalle = r.length && r[0].detalle ? r[0].detalle : [];
-	return detalle.map((d) => ({ periodo: d.fecha.slice(0, 7), valor: parseFloat(d.valor) }));
+	const LIMITE = 3000;
+	const filas = [];
+	for (let offset = 0; offset < 60000; offset += LIMITE) {
+		const url = `https://api.bcra.gob.ar/estadisticas/v4.0/monetarias/${id}?desde=${desde}&hasta=${hasta}&limit=${LIMITE}&offset=${offset}`;
+		const resp = await conReintentos(() => axios.get(url, { headers: { Accept: 'application/json' }, httpsAgent, timeout: 30000 }));
+		const r = resp.data.results || [];
+		const detalle = r.length && r[0].detalle ? r[0].detalle : [];
+		filas.push(...detalle);
+		if (detalle.length < LIMITE) break;
+	}
+	return filas
+		.map((d) => ({ periodo: d.fecha.slice(0, 7), valor: parseFloat(d.valor), fecha: d.fecha.slice(0, 10) }))
+		.sort((a, b) => (a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : 0));
+}
+
+/**
+ * Serie diaria → un valor por mes: el del primer día con publicación. Función pura.
+ * @param {Array<{periodo:string, valor:number, fecha:string}>} diarios
+ * @returns {Array<{periodo:string, valor:number}>}
+ */
+function primerValorDelMes(diarios) {
+	const porMes = new Map();
+	for (const d of diarios) {
+		if (!d || !d.fecha || !Number.isFinite(d.valor)) continue;
+		const previo = porMes.get(d.periodo);
+		if (!previo || d.fecha < previo.fecha) porMes.set(d.periodo, d);
+	}
+	return [...porMes.values()].sort((a, b) => (a.periodo < b.periodo ? -1 : 1)).map((d) => ({ periodo: d.periodo, valor: d.valor }));
 }
 
 /** @returns {Array<{periodo:string, valor:number}>} */
@@ -238,9 +303,12 @@ async function actualizarSerieMensual(serie, opciones = {}) {
 	const hoy = moment.utc().startOf('day');
 	const desde = opciones.desde || (opciones.completa ? cfg.desde : hoy.clone().subtract(12, 'months').startOf('month').format('YYYY-MM-DD'));
 	try {
-		const datos = cfg.origen === 'bcra'
+		let datos = cfg.origen === 'bcra'
 			? await leerBCRA(cfg.id, desde, hoy.format('YYYY-MM-DD'))
 			: await leerDatosGob(cfg.id, desde);
+		// de una serie diaria se guarda un valor por mes; `desde` es siempre un primero de mes, así que no queda un mes a medias
+		if (cfg.agregacion === 'primeroDelMes') datos = primerValorDelMes(datos);
+		if (cfg.agregacion === 'promedioDelMes') datos = promedioDelMes(datos);
 		let validos = datos.filter((d) => /^\d{4}-\d{2}$/.test(d.periodo) && Number.isFinite(d.valor)).sort((a, b) => (a.periodo < b.periodo ? -1 : 1));
 		const oficial = cfg.oficial && FUENTES_OFICIALES[cfg.oficial];
 		if (oficial) {
@@ -287,7 +355,7 @@ async function actualizarSerieMensual(serie, opciones = {}) {
 /** TasasConfig de las series usables como tasa: la arma verificarFechasFaltantes con el catálogo. */
 async function sincronizarConfig(serie) {
 	const cfg = SERIES_MENSUALES[serie];
-	if (cfg.tipoIndice === 'valorMensual') return;
+	if (cfg.tipoIndice === 'valorMensual' || cfg.sinConfig) return;
 	const { verificarFechasFaltantes } = require('../../../controllers/tasasConfigController');
 	await verificarFechasFaltantes(serie);
 }
@@ -320,4 +388,4 @@ async function actualizarTodas(opciones = {}) {
 	return resultados;
 }
 
-module.exports = { SERIES_MENSUALES, actualizarSerieMensual, actualizarTodas, leerBCRA, leerDatosGob, completarValoresVigentes, parsearTablaRipte, leerRipteOficial, parsearIpcIndec, leerIpcIndec, superponerOficial, detectarNovedades };
+module.exports = { SERIES_MENSUALES, actualizarSerieMensual, actualizarTodas, leerBCRA, primerValorDelMes, promedioDelMes, leerDatosGob, completarValoresVigentes, parsearTablaRipte, leerRipteOficial, parsearIpcIndec, leerIpcIndec, superponerOficial, detectarNovedades };
