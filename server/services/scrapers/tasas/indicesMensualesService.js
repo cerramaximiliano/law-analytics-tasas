@@ -401,6 +401,12 @@ async function actualizarTodas(opciones = {}) {
 	} catch (e) {
 		logger.error(`ipcEmpalmeHistorico: no se pudo cargar: ${e.message}`);
 	}
+	// coeficientes de movilidad de período cerrado: del archivo versionado a la base (solo lo que falte)
+	try {
+		resultados.coeficientesMovilidad = await require('../previsional/coeficientesMovilidad').sincronizar({ dryRun: opciones.dryRun });
+	} catch (e) {
+		logger.error(`coeficientes de movilidad: no se pudieron cargar: ${e.message}`);
+	}
 	// series derivadas de las recién actualizadas (no tienen fuente propia ni seguimiento)
 	try {
 		const { SERIE, sincronizar } = require('../previsional/movilidadLey27426');
