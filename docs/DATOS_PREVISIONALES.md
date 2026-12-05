@@ -230,6 +230,14 @@ está en `server/services/scrapers/previsional/movilidadDerivada2024.js` (test:
 `server/tests/unit/services/movilidadDerivada2024.test.js`). Corrido en seco el 23/11/2026: los tres calibran y los tres
 documentos están sin el dato; **falta el `--apply`**. Sin estos campos el hub avisa y no aplica el aumento.
 
+**IPC anterior a 12/2016 (`ipcEmpalmeHistorico`) e índice de locación del BCRA (`iclBcra`) — 5/12/2026.** La API del
+INDEC no publica el IPC nivel general anterior a 12/2016. `server/services/scrapers/previsional/ipcHistorico.js` lo
+empalma con series oficiales de datos.gob.ar (IPC-GBA 2008, IPC-NU, IPC de la Ciudad para 11/2015 a 4/2016 e IPC-GBA
+2016) y lo guarda una sola vez en `indicesmensuales` como niveles base dic-2016 = 100, de 1/1993 a 11/2016. `iclBcra`
+(variable 40 del BCRA, primer valor del mes) entra al catálogo de series mensuales: con él se arman los índices «Ley
+27.551 BCRA corregido» mensual y trimestral del haber reajustado. El dólar mayorista ya estaba (`dolarMayorista` y
+`dolarMayoristaPromedio`).
+
 **Ley 27.426 continua (`movilidadLey27426`) — automática desde el 5/12/2026.** La deriva
 `server/services/scrapers/previsional/movilidadLey27426.js` después de cada actualización de las series mensuales
 (tarea `indices-mensuales`): 70 % IPC + 30 % RIPTE del trimestre cerrado seis meses antes. La guarda en
