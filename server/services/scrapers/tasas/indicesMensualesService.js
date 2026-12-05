@@ -385,6 +385,13 @@ async function actualizarTodas(opciones = {}) {
 			logger.error(`${serie}: no se pudo registrar el seguimiento: ${e.message}`);
 		}
 	}
+	// series derivadas de las recién actualizadas (no tienen fuente propia ni seguimiento)
+	try {
+		const { SERIE, sincronizar } = require('../previsional/movilidadLey27426');
+		resultados[SERIE] = await sincronizar({ dryRun: opciones.dryRun });
+	} catch (e) {
+		logger.error(`movilidadLey27426: no se pudo derivar la serie: ${e.message}`);
+	}
 	return resultados;
 }
 
