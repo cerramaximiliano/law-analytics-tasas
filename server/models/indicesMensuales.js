@@ -8,13 +8,14 @@ const mongoose = require('mongoose');
  *  - 'variacion': variación % del mes (inflación mensual)      → tipoIndice variacionMensual
  *  - 'nivel':     nivel del índice en el mes (RIPTE, IPC)        → tipoIndice indiceMensual
  *  - 'valor':     monto vigente en el mes (SMVM, haber mínimo)   → tipoIndice valorMensual (topes/pisos)
+ *  - 'coeficiente': factor de aumento del mes, derivado de otras series (movilidadLey27426); no es una tasa
  */
 const indicesMensualesSchema = new mongoose.Schema(
   {
     serie: { type: String, required: true },
     periodo: { type: String, required: true, match: /^\d{4}-(0[1-9]|1[0-2])$/ }, // YYYY-MM
     valor: { type: Number, required: true },
-    tipo: { type: String, enum: ['variacion', 'nivel', 'valor'], required: true },
+    tipo: { type: String, enum: ['variacion', 'nivel', 'valor', 'coeficiente'], required: true },
     fuente: { type: String, required: true },
     norma: { type: String },
     provisorio: { type: Boolean, default: false },

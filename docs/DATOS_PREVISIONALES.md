@@ -230,6 +230,15 @@ está en `server/services/scrapers/previsional/movilidadDerivada2024.js` (test:
 `server/tests/unit/services/movilidadDerivada2024.test.js`). Corrido en seco el 23/11/2026: los tres calibran y los tres
 documentos están sin el dato; **falta el `--apply`**. Sin estos campos el hub avisa y no aplica el aumento.
 
+**Ley 27.426 continua (`movilidadLey27426`) — automática desde el 5/12/2026.** La deriva
+`server/services/scrapers/previsional/movilidadLey27426.js` después de cada actualización de las series mensuales
+(tarea `indices-mensuales`): 70 % IPC + 30 % RIPTE del trimestre cerrado seis meses antes. La guarda en
+`indicesmensuales` (serie `movilidadLey27426`, tipo `coeficiente`, un valor por trimestre desde 3/2018 hasta el último
+calculable, que llega unos meses más allá de hoy) y en `datosprevisionales.movilidadLey27426` (desde 3/2021, en los meses
+con documento). Calibra antes contra los aumentos reales de 2018-2019 y no pisa valores guardados: si la fuente revisa un
+índice y el recalculado difiere, lo deja en el log como advertencia. `scripts/cargarMovilidadLey27426.js` queda para
+cargas a mano o para revertir.
+
 ## 7. Verificación y estado
 
 - **12/10/2026**: carga inicial con el sincronizador: corrida `datosprev-20261012-163843` (2024-04 → 2026-10, con

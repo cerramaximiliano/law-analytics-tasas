@@ -6,6 +6,10 @@
  * criterio de la CFSS Sala II en "Galletta" (13/11/2026): ley 27.426 continua de enero de 2021
  * a junio de 2024.
  *
+ * Desde el 5/12/2026 la carga corriente la hace sola la tarea `indices-mensuales`
+ * (server/services/scrapers/previsional/movilidadLey27426.js); este script queda para cargas a
+ * mano y para revertir.
+ *
  * La serie es DERIVADA: se calcula con las series oficiales que ya mantiene este servicio en
  * `indicesmensuales` (`ipc` del INDEC y `ripte` de la Secretaría de Trabajo):
  *
