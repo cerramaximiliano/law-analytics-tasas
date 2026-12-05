@@ -230,6 +230,13 @@ está en `server/services/scrapers/previsional/movilidadDerivada2024.js` (test:
 `server/tests/unit/services/movilidadDerivada2024.test.js`). Corrido en seco el 23/11/2026: los tres calibran y los tres
 documentos están sin el dato; **falta el `--apply`**. Sin estos campos el hub avisa y no aplica el aumento.
 
+**Coeficientes de movilidad de período cerrado (`coefMovilidad.<criterio>`) — 5/12/2026.** Los coeficientes que el haber
+reajustado del hub tenía como tablas en el código (26 criterios, 536 valores: Giménez, Palavecino, Trosarelli, Algarbe,
+Soroet, Tobler, ley 27.609 punta a punta, promedio SIJP, salarios INDEC semestral, dólar mayorista sin bajas…) están en
+`server/data/previsional/coeficientes-movilidad.json` y `server/services/scrapers/previsional/coeficientesMovilidad.js`
+los lleva a `indicesmensuales`, una serie por criterio. Idempotente: agrega lo que falta, no pisa, informa diferencias.
+Para sumar o corregir un coeficiente se edita el archivo.
+
 **IPC anterior a 12/2016 (`ipcEmpalmeHistorico`) e índice de locación del BCRA (`iclBcra`) — 5/12/2026.** La API del
 INDEC no publica el IPC nivel general anterior a 12/2016. `server/services/scrapers/previsional/ipcHistorico.js` lo
 empalma con series oficiales de datos.gob.ar (IPC-GBA 2008, IPC-NU, IPC de la Ciudad para 11/2015 a 4/2016 e IPC-GBA
