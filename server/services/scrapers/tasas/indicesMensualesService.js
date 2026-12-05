@@ -66,6 +66,15 @@ const SERIES_MENSUALES = {
 		descripcion: 'Dólar mayorista, Com. A 3500 (BCRA), primer valor del mes',
 		fuente: 'BCRA API variable 5', desde: '2002-03-01',
 	},
+	// Índice para Contratos de Locación (ley 27.551), BCRA. BlueCorp arma con él sus índices «Ley 27551 BCRA Corregido»:
+	// el aumento mensual de un mes es el ICL del día 1 de dos meses después sobre el del día 1 del mes siguiente, y el
+	// trimestral, sobre el del día 1 del mes anterior (22 de 22 y 11 de 11 coeficientes de cálculos suyos del 2/12/2026).
+	// No es una tasa: sin TasasConfig.
+	iclBcra: {
+		origen: 'bcra', id: '40', tipo: 'nivel', tipoIndice: 'indiceMensual', sinConfig: true, agregacion: 'primeroDelMes',
+		descripcion: 'Índice para Contratos de Locación, ley 27.551 (BCRA), primer valor del mes',
+		fuente: 'BCRA API variable 40', desde: '2020-07-01',
+	},
 	dolarMayoristaPromedio: {
 		origen: 'bcra', id: '5', tipo: 'nivel', tipoIndice: 'indiceMensual', sinConfig: true, agregacion: 'promedioDelMes',
 		descripcion: 'Dólar mayorista, Com. A 3500 (BCRA), promedio del mes',
@@ -384,6 +393,13 @@ async function actualizarTodas(opciones = {}) {
 		} catch (e) {
 			logger.error(`${serie}: no se pudo registrar el seguimiento: ${e.message}`);
 		}
+	}
+	// IPC anterior a 12/2016: series oficiales cerradas, se cargan una vez
+	try {
+		const historico = require('../previsional/ipcHistorico');
+		resultados[historico.SERIE] = await historico.sincronizar({ dryRun: opciones.dryRun });
+	} catch (e) {
+		logger.error(`ipcEmpalmeHistorico: no se pudo cargar: ${e.message}`);
 	}
 	// series derivadas de las recién actualizadas (no tienen fuente propia ni seguimiento)
 	try {
