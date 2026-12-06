@@ -7,6 +7,7 @@ const { mensualAlDia, periodoEsperado } = require('./calendarioPublicacion');
 const { firmaProblema, erroresRelevantes, decidirEnvio, obtenerFirmaInformada, registrarFirmaInformada } = require('./politicaAlertas');
 const { obtenerEstadoDatosPrevisionales, htmlEstado, textoEstado } = require('../services/audit/estadoDatosPrevisionales');
 const { obtenerEstadoIndicesMensuales, htmlEstadoIndices, textoEstadoIndices } = require('../services/audit/estadoIndicesMensuales');
+const { obtenerEstadoSeriesDerivadas, htmlEstadoDerivadas, textoEstadoDerivadas } = require('../services/audit/estadoSeriesDerivadas');
 
 /**
  * Asunto del reporte: cubre tasas y datos previsionales. [ALERTA] si hay tasas desactualizadas, errores de scraping o
@@ -16,12 +17,15 @@ const { obtenerEstadoIndicesMensuales, htmlEstadoIndices, textoEstadoIndices } =
  */
 function asuntoReporte({ desactualizadas = 0, conErrores = 0, previsional, indices, fechaActual, resuelto = false }) {
     const nivelPrev = previsional ? previsional.nivel : 'error';
-    const prefijo = desactualizadas || conErrores || nivelPrev === 'alerta' || nivelPrev === 'error' ? '[ALERTA]' : nivelPrev === 'aviso' ? '[AVISO]' : '[OK]';
+    // Series derivadas (ley 27.426, ICL, dólar, IPC histórico, coeficientes): una que falla también es alerta
+    const derivadas = indices && indices.derivadas;
+    const prefijo = desactualizadas || conErrores || nivelPrev === 'alerta' || nivelPrev === 'error' || (derivadas && derivadas.alertas) ? '[ALERTA]' : nivelPrev === 'aviso' ? '[AVISO]' : '[OK]';
     const partes = [desactualizadas ? `${desactualizadas} tasas desactualizadas` : resuelto ? 'tasas nuevamente al día' : 'tasas al día'];
     if (conErrores) partes.push(`${conErrores} con errores de scraping`);
     partes.push(previsional && previsional.titular ? previsional.titular : 'estado previsional no disponible');
     // Índices mensuales: solo si llegó o se corrigió un mes en las últimas 24 h (el atraso ya cuenta como tasa desactualizada)
     if (indices && indices.novedades && indices.titular) partes.push(indices.titular);
+    if (derivadas && (derivadas.alertas || derivadas.novedades) && derivadas.titular) partes.push(derivadas.titular);
     return `${prefijo} Tasas y datos previsionales ${moment(fechaActual).format('YYYY-MM-DD')} · ${partes.join(' · ')}`;
 }
 /**
@@ -162,6 +166,13 @@ async function verificarTasasActualizadas(options = {}) {
             indices = await obtenerEstadoIndicesMensuales();
         } catch (e) {
             logger.error(`Error al leer el estado de los índices mensuales: ${e.message}`);
+        }
+        // Series derivadas y del haber reajustado: van en el mismo objeto para que lleguen al asunto y a los dos correos
+        try {
+            const derivadas = await obtenerEstadoSeriesDerivadas();
+            indices = { ...(indices || {}), derivadas };
+        } catch (e) {
+            logger.error(`Error al leer el estado de las series derivadas: ${e.message}`);
         }
 
         // Tarea de seguimiento de las tasas diarias en el admin: se renueva si están todas al día
@@ -401,7 +412,7 @@ async function enviarEmailAlerta(destinatario, tasasDesactualizadas, todasLasTas
           
           ${tablaErroresScraping}
           
-          ${htmlEstadoIndices(indices)}
+          ${htmlEstadoIndices(indices)}${htmlEstadoDerivadas(indices && indices.derivadas)}
           ${htmlEstado(previsional)}
           
           <div class="note">
@@ -451,6 +462,8 @@ async function enviarEmailAlerta(destinatario, tasasDesactualizadas, todasLasTas
         
         textBody += `
         ${textoEstadoIndices(indices)}
+
+${textoEstadoDerivadas(indices && indices.derivadas)}
 
         ${textoEstado(previsional)}
         
@@ -595,7 +608,7 @@ async function enviarEmailExito(destinatario, tasas, fechaActual, previsional = 
           </div>
           ` : ''}
           
-          ${htmlEstadoIndices(indices)}
+          ${htmlEstadoIndices(indices)}${htmlEstadoDerivadas(indices && indices.derivadas)}
           ${htmlEstado(previsional)}
           
           <div class="note">
@@ -615,6 +628,8 @@ async function enviarEmailExito(destinatario, tasas, fechaActual, previsional = 
         
         ${hayFechasFaltantes ? 'ADVERTENCIA: A pesar de que todas las tasas están actualizadas para la fecha actual, existen fechas faltantes en el historial.\n' : ''}
         ${textoEstadoIndices(indices)}
+
+${textoEstadoDerivadas(indices && indices.derivadas)}
 
         ${textoEstado(previsional)}
         
