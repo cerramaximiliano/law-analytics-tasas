@@ -1,4 +1,4 @@
-// COPIA de pjn-models/src/utils/feriados-calendario.js (v1.66.0). No editar acá: cambiar en pjn-models y recopiar.
+// COPIA de pjn-models/src/utils/feriados-calendario.js (v1.66.0 + Día del Trabajador Judicial, rama feat/dia-trabajador-judicial). No editar acá: cambiar en pjn-models y recopiar.
 'use strict';
 
 /**
@@ -110,6 +110,15 @@ function entradasDelAnio(year, { feriaJulio = null } = {}) {
 		fuente: 'Ley 27.399 art. 7',
 		verificado: true,
 		notas: 'Día no laborable — sin actividad tribunalicia (inhábil a los fines procesales).',
+	});
+	// Día del Trabajador Judicial (Ley 26.674): asueto con suspensión de términos en
+	// los fueros nacionales y federales. Fecha fija, no se traslada.
+	put(`${y}-11-16`, {
+		tipo: 'asueto',
+		descripcion: 'Día del Trabajador Judicial',
+		fuente: 'Ley 26.674',
+		verificado: true,
+		notas: 'Inhábil para el Poder Judicial (suspensión de términos); no es feriado general.',
 	});
 	const trasladables = [
 		[`${y}-06-17`, 'Paso a la Inmortalidad del Gral. Martín Miguel de Güemes'],

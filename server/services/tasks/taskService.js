@@ -29,6 +29,7 @@ const { sincronizarJusNeuquen } = require('../scrapers/jusNeuquenSyncService');
 const { sincronizarJusRioNegro } = require('../scrapers/jusRioNegroSyncService');
 const { sincronizarJusMendoza } = require('../scrapers/jusMendozaSyncService');
 const { controlarCalendario, generarAnioSiguiente } = require('../feriados/feriadosService');
+const { revisarCalendarioOficial } = require('../feriados/feriadosOficialesService');
 
 // Colección de tareas programadas
 const tasks = new Map();
@@ -654,6 +655,9 @@ function initializeTasks() {
 
   scheduleTask('feriados-generar-anio', cronConfig.feriados.generarAnio, () => generarAnioSiguiente(),
     'Carga el calendario judicial del año siguiente (solo lo que falta) y avisa qué verificar')
+
+  scheduleTask('feriados-oficiales', cronConfig.feriados.oficiales, () => revisarCalendarioOficial(),
+    'Compara el calendario judicial con el oficial (argentina.gob.ar): agrega puentes y feriados que falten y avisa lo dudoso')
 
   programarVerificacionTasas(module.exports, {
     cronExpression: cronConfig.verificacion.matutina,
