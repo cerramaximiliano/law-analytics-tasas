@@ -8,24 +8,30 @@ const { firmaProblema, erroresRelevantes, decidirEnvio, obtenerFirmaInformada, r
 const { obtenerEstadoDatosPrevisionales, htmlEstado, textoEstado } = require('../services/audit/estadoDatosPrevisionales');
 const { obtenerEstadoIndicesMensuales, htmlEstadoIndices, textoEstadoIndices } = require('../services/audit/estadoIndicesMensuales');
 const { obtenerEstadoSeriesDerivadas, htmlEstadoDerivadas, textoEstadoDerivadas } = require('../services/audit/estadoSeriesDerivadas');
+const { obtenerEstadoFeriados, htmlEstadoFeriados, textoEstadoFeriados } = require('../services/audit/estadoFeriados');
 
 /**
  * Asunto del reporte: cubre tasas y datos previsionales. [ALERTA] si hay tasas desactualizadas, errores de scraping o
  * un problema en los datos previsionales (mes en curso sin datos, cron parado, normas que no se leen); [AVISO] si
  * solo falta algo menor del mes en curso (salario mínimo, decreto del bono); [OK] si todo está al día.
  * `resuelto` marca el correo que cierra una alerta anterior ("tasas nuevamente al día").
+ * El control semanal de feriados (indices.feriados) suma al nivel y solo se nombra si no está al día.
  */
 function asuntoReporte({ desactualizadas = 0, conErrores = 0, previsional, indices, fechaActual, resuelto = false }) {
     const nivelPrev = previsional ? previsional.nivel : 'error';
     // Series derivadas (ley 27.426, ICL, dólar, IPC histórico, coeficientes): una que falla también es alerta
     const derivadas = indices && indices.derivadas;
-    const prefijo = desactualizadas || conErrores || nivelPrev === 'alerta' || nivelPrev === 'error' || (derivadas && derivadas.alertas) ? '[ALERTA]' : nivelPrev === 'aviso' ? '[AVISO]' : '[OK]';
+    const feriados = indices && indices.feriados;
+    const nivelFer = feriados ? feriados.nivel : 'ok';
+    const alerta = desactualizadas || conErrores || nivelPrev === 'alerta' || nivelPrev === 'error' || (derivadas && derivadas.alertas) || nivelFer === 'alerta' || nivelFer === 'error';
+    const prefijo = alerta ? '[ALERTA]' : nivelPrev === 'aviso' || nivelFer === 'aviso' ? '[AVISO]' : '[OK]';
     const partes = [desactualizadas ? `${desactualizadas} tasas desactualizadas` : resuelto ? 'tasas nuevamente al día' : 'tasas al día'];
     if (conErrores) partes.push(`${conErrores} con errores de scraping`);
     partes.push(previsional && previsional.titular ? previsional.titular : 'estado previsional no disponible');
     // Índices mensuales: solo si llegó o se corrigió un mes en las últimas 24 h (el atraso ya cuenta como tasa desactualizada)
     if (indices && indices.novedades && indices.titular) partes.push(indices.titular);
     if (derivadas && (derivadas.alertas || derivadas.novedades) && derivadas.titular) partes.push(derivadas.titular);
+    if (feriados && nivelFer !== 'ok') partes.push(feriados.titular || 'feriados: estado no disponible');
     return `${prefijo} Tasas y datos previsionales ${moment(fechaActual).format('YYYY-MM-DD')} · ${partes.join(' · ')}`;
 }
 /**
@@ -173,6 +179,14 @@ async function verificarTasasActualizadas(options = {}) {
             indices = { ...(indices || {}), derivadas };
         } catch (e) {
             logger.error(`Error al leer el estado de las series derivadas: ${e.message}`);
+        }
+        // Control semanal de feriados contra el calendario oficial: mismo objeto, por la misma razón
+        try {
+            const feriados = await obtenerEstadoFeriados();
+            indices = { ...(indices || {}), feriados };
+        } catch (e) {
+            logger.error(`Error al leer el estado de feriados-oficiales: ${e.message}`);
+            indices = { ...(indices || {}), feriados: { nivel: 'error', mensaje: e.message, titular: 'feriados: estado no disponible' } };
         }
 
         // Tarea de seguimiento de las tasas diarias en el admin: se renueva si están todas al día
@@ -414,6 +428,7 @@ async function enviarEmailAlerta(destinatario, tasasDesactualizadas, todasLasTas
           
           ${htmlEstadoIndices(indices)}${htmlEstadoDerivadas(indices && indices.derivadas)}
           ${htmlEstado(previsional)}
+          ${indices && indices.feriados ? htmlEstadoFeriados(indices.feriados) : ''}
           
           <div class="note">
             <p><strong>Nota:</strong> Solo se consideran actualizadas las tasas con fecha de hoy (${moment(fechaActual).format('YYYY-MM-DD')}) o fechas futuras. Las tasas con fechas futuras se muestran con los días en positivo (+).</p>
@@ -466,6 +481,8 @@ async function enviarEmailAlerta(destinatario, tasasDesactualizadas, todasLasTas
 ${textoEstadoDerivadas(indices && indices.derivadas)}
 
         ${textoEstado(previsional)}
+
+        ${indices && indices.feriados ? textoEstadoFeriados(indices.feriados) : ''}
         
         Nota: Solo se consideran actualizadas las tasas con fecha de hoy o fechas futuras.
         
@@ -610,6 +627,7 @@ async function enviarEmailExito(destinatario, tasas, fechaActual, previsional = 
           
           ${htmlEstadoIndices(indices)}${htmlEstadoDerivadas(indices && indices.derivadas)}
           ${htmlEstado(previsional)}
+          ${indices && indices.feriados ? htmlEstadoFeriados(indices.feriados) : ''}
           
           <div class="note">
             <p><strong>Nota:</strong> Solo se consideran actualizadas las tasas con fecha de hoy (${moment(fechaActual).format('YYYY-MM-DD')}) o fechas futuras. Las tasas con fechas futuras se muestran con los días en positivo (+).</p>
@@ -632,6 +650,8 @@ async function enviarEmailExito(destinatario, tasas, fechaActual, previsional = 
 ${textoEstadoDerivadas(indices && indices.derivadas)}
 
         ${textoEstado(previsional)}
+
+        ${indices && indices.feriados ? textoEstadoFeriados(indices.feriados) : ''}
         
         Este es un mensaje automático del sistema de verificación de tasas y datos previsionales.
       `;

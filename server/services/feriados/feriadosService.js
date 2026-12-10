@@ -96,4 +96,4 @@ async function controlarCalendario() {
   return { cobertura: cob, sinVerificar: sinVerificar.length, generado: generado && generado.agregan ? generado.agregan.length : 0, avisado: problemas.length > 0 };
 }
 
-module.exports = { controlarCalendario, generarAnioSiguiente, COBERTURA_MIN_DIAS, PROXIMOS_DIAS, DESTINATARIO, ADMIN_URL };
+module.exports = { controlarCalendario, generarAnioSiguiente, COBERTURA_MIN_DIAS, PROXIMOS_DIAS };

@@ -12,9 +12,12 @@
  *     que falten (verificado: true, fuente = calendario oficial).
  *   - Confirma (verificado: true) los días estimados que coinciden con el
  *     oficial (traslados calculados por la regla general).
- *   - Avisa una sola vez por correo de lo que necesita una decisión humana:
- *     días de la maestra que el oficial no tiene (traslado mal estimado) y
- *     días oficiales deshabilitados a mano.
+ *   - Deja para revisar lo que necesita una decisión humana: días de la
+ *     maestra que el oficial no tiene (traslado mal estimado) y días oficiales
+ *     deshabilitados a mano.
+ * No manda correo propio: cada corrida (bien o con error) queda en el documento
+ * `oficiales` de `feriados-tareas`, y el reporte diario de tasas y datos
+ * previsionales lo muestra (services/audit/estadoFeriados.js).
  * No se cargan ni se avisan: los feriados "especiales" (regionales, p.ej. solo
  * en CABA o en PBA: la maestra es nacional) ni los "días no laborables"
  * religiosos (Ramadán, Pascua judía…), que son optativos y no suspenden términos. Ferias y asuetos judiciales no están
@@ -29,13 +32,12 @@
 const axios = require('axios');
 const mongoose = require('mongoose');
 const logger = require('../../utils/logger');
-const { sendEmail } = require('../aws_ses/aws_sesService');
 const cal = require('./feriados-calendario');
-const { DESTINATARIO, ADMIN_URL } = require('./feriadosService');
 
 const URL_OFICIAL = (anio) => `https://www.argentina.gob.ar/sites/default/files/holidays-${anio}-es.json`;
 const FUENTE = 'Calendario oficial de feriados (argentina.gob.ar)';
-const COLECCION_AVISOS = 'feriados-oficiales-avisos';
+const COLECCION_ESTADO = 'feriados-tareas';
+const ESTADO_ID = 'oficiales';
 
 /** Tipo del oficial → tipo de la maestra. Lo que no está acá no se carga solo. */
 const MAPA_TIPOS = { inamovible: 'feriado_nacional', trasladable: 'feriado_trasladable', turistico: 'puente_turistico' };
@@ -120,28 +122,36 @@ async function bajarOficial(anio, http = axios) {
   }
 }
 
-const escapar = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
-
-/** Filtra lo ya avisado y registra lo nuevo (un aviso por día y motivo, una sola vez). */
-async function soloNuevos(database, claves, registrar = true) {
-  if (!claves.length) return [];
-  const col = database.collection(COLECCION_AVISOS);
-  const ya = new Set((await col.find({ _id: { $in: claves.map((c) => c.key) } }).project({ _id: 1 }).toArray()).map((d) => d._id));
-  const nuevos = claves.filter((c) => !ya.has(c.key));
-  if (registrar && nuevos.length) await col.insertMany(nuevos.map((c) => ({ _id: c.key, avisadoAt: new Date(), linea: c.linea })), { ordered: false }).catch(() => {});
-  return nuevos;
+async function registrar(database, estado) {
+  await database.collection(COLECCION_ESTADO).updateOne({ _id: ESTADO_ID }, { $set: { ...estado, actualizado: new Date() } }, { upsert: true });
 }
 
 /**
- * Revisa el año actual y el siguiente contra el oficial, aplica lo seguro y avisa lo que requiere decisión.
- * @param {Object} [opts] — { anios, aplicar, http, hoy, enviar } (enviar:false = simulacro: ni correo ni registro de avisos)
+ * Revisa el año actual y el siguiente contra el oficial y aplica lo seguro.
+ * Registra la corrida (también si falla) para el reporte diario.
+ * @param {Object} [opts] — { anios, aplicar, http, hoy, registrar: false = simulacro sin dejar registro }
  */
-async function revisarCalendarioOficial({ anios = null, aplicar = aplica(), http = axios, hoy = new Date(), enviar = true } = {}) {
+async function revisarCalendarioOficial({ anios = null, aplicar = aplica(), http = axios, hoy = new Date(), registrar: registrarCorrida = true } = {}) {
   if (!activo()) return { omitido: 'FERIADOS_TAREAS=false' };
   const database = await db();
+  try {
+    const resumen = await revisar(database, { anios, aplicar, http, hoy });
+    logger.info(
+      `feriados-oficiales: ${JSON.stringify(resumen.anios)} — ${resumen.agregados.length} agregados, ${resumen.confirmados.length} confirmados, ${resumen.pendientes.length} para revisar`
+    );
+    if (registrarCorrida) await registrar(database, { ok: true, error: null, aplicar, ...resumen });
+    return resumen;
+  } catch (e) {
+    logger.error(`feriados-oficiales: error — ${e.message}`);
+    if (registrarCorrida) await registrar(database, { ok: false, error: e.message, aplicar }).catch(() => {});
+    throw e;
+  }
+}
+
+async function revisar(database, { anios, aplicar, http, hoy }) {
   const col = database.collection(cal.COLECCION);
   const y = hoy.getFullYear();
-  const resumen = { anios: {}, agregados: [], confirmados: [], avisos: [] };
+  const resumen = { anios: {}, agregados: [], confirmados: [], pendientes: [] };
 
   for (const anio of anios || [y, y + 1]) {
     const json = await bajarOficial(anio, http);
@@ -150,6 +160,7 @@ async function revisarCalendarioOficial({ anios = null, aplicar = aplica(), http
       continue;
     }
     const oficiales = parsearOficial(json, anio);
+    if (!oficiales.length) throw new Error(`el calendario oficial ${anio} vino vacío o cambió de formato`);
     const maestra = await col
       .find({ ambito: 'nacional', fecha: { $gte: `${anio}-01-01`, $lte: `${anio}-12-31` } })
       .project({ fecha: 1, tipo: 1, descripcion: 1, verificado: 1, habilitado: 1 })
@@ -188,34 +199,15 @@ async function revisarCalendarioOficial({ anios = null, aplicar = aplica(), http
         );
         resumen.confirmados.push(...r.confirmar.map((c) => `${c.fecha}  ${c.descripcion}`));
       }
+    } else {
+      resumen.pendientes.push(...r.agregar.map((a) => `falta en la maestra: ${a.fecha}  ${a.tipo}  ${a.descripcion}`));
     }
-
-    const claves = [
-      ...(!aplicar ? r.agregar.map((a) => ({ key: `falta|${a.fecha}`, linea: `FALTA en la maestra: ${a.fecha}  ${a.tipo}  ${a.descripcion}` })) : []),
-      ...r.soloEnMaestra.map((s) => ({
-        key: `solo|${s.fecha}`,
-        linea: `En la maestra pero NO en el oficial (¿traslado mal estimado?): ${s.fecha}  ${s.tipo}  ${s.descripcion}`,
-      })),
-      ...r.deshabilitados.map((d) => ({ key: `deshab|${d.fecha}`, linea: `Oficial pero DESHABILITADO en la maestra: ${d.fecha}  ${d.oficial}` })),
-    ];
-    resumen.avisos.push(...(await soloNuevos(database, claves, enviar)).map((c) => c.linea));
-  }
-
-  logger.info(
-    `feriados-oficiales: ${JSON.stringify(resumen.anios)} — ${resumen.agregados.length} agregados, ${resumen.confirmados.length} confirmados, ${resumen.avisos.length} avisos nuevos`
-  );
-
-  if (enviar && (resumen.agregados.length || resumen.confirmados.length || resumen.avisos.length)) {
-    const lineas = [];
-    if (resumen.agregados.length) lineas.push('Se agregaron desde el calendario oficial:', ...resumen.agregados.map((l) => `  ${l}`), '');
-    if (resumen.confirmados.length) lineas.push('Se confirmaron (coinciden con el oficial):', ...resumen.confirmados.map((l) => `  ${l}`), '');
-    if (resumen.avisos.length) lineas.push('Para revisar:', ...resumen.avisos.map((l) => `  ${l}`), '');
-    lineas.push(`Fuente: ${URL_OFICIAL('AAAA')}`);
-    const texto = `${lineas.join('\n')}\n\nCalendario: ${ADMIN_URL}`;
-    const html = `<pre style="font-family:monospace">${escapar(lineas.join('\n'))}</pre><p><a href="${ADMIN_URL}">Abrir el calendario en la admin</a></p>`;
-    await sendEmail(DESTINATARIO, 'Feriados judiciales: cambios del calendario oficial', html, texto, []);
+    resumen.pendientes.push(
+      ...r.soloEnMaestra.map((m) => `en la maestra pero no en el oficial (¿traslado mal estimado?): ${m.fecha}  ${m.tipo}  ${m.descripcion}`),
+      ...r.deshabilitados.map((d) => `oficial pero deshabilitado en la maestra: ${d.fecha}  ${d.oficial}`)
+    );
   }
   return resumen;
 }
 
-module.exports = { revisarCalendarioOficial, parsearOficial, comparar, URL_OFICIAL, MAPA_TIPOS };
+module.exports = { revisarCalendarioOficial, parsearOficial, comparar, URL_OFICIAL, MAPA_TIPOS, COLECCION_ESTADO, ESTADO_ID };
