@@ -118,7 +118,8 @@ const cronConfig = {
     // FERIADOS_TAREAS=false las apaga (ver services/feriados/feriadosService.js).
     feriados: {
         control: '15 9 * * 1',
-        generarAnio: '30 9 1 9 *'
+        generarAnio: '30 9 1 9 *',
+        oficiales: '20 9 * * 1'
     },
 
     manager_files: {
