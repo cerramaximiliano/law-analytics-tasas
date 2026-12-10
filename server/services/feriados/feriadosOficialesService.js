@@ -13,10 +13,11 @@
  *   - Confirma (verificado: true) los días estimados que coinciden con el
  *     oficial (traslados calculados por la regla general).
  *   - Avisa una sola vez por correo de lo que necesita una decisión humana:
- *     feriados "especiales" o regionales (p.ej. solo en CABA) y días de la
- *     maestra que el oficial no tiene (traslado mal estimado).
- * Los "días no laborables" religiosos (Ramadán, Pascua judía…) no se cargan:
- * son optativos y no suspenden términos. Ferias y asuetos judiciales no están
+ *     días de la maestra que el oficial no tiene (traslado mal estimado) y
+ *     días oficiales deshabilitados a mano.
+ * No se cargan ni se avisan: los feriados "especiales" (regionales, p.ej. solo
+ * en CABA o en PBA: la maestra es nacional) ni los "días no laborables"
+ * religiosos (Ramadán, Pascua judía…), que son optativos y no suspenden términos. Ferias y asuetos judiciales no están
  * en el oficial (los fija la CSJN), así que no se comparan.
  *
  * Mismo interruptor que las otras tareas: FERIADOS_TAREAS=false la apaga.
@@ -75,35 +76,31 @@ function parsearOficial(json, anio) {
 
 /**
  * Compara el oficial con los docs de la maestra (ámbito nacional) del mismo año.
- * @returns {{ agregar, confirmar, especiales, soloEnMaestra, deshabilitados }}
+ * @returns {{ agregar, confirmar, soloEnMaestra, deshabilitados }}
  */
 function comparar(oficiales, maestra) {
   const porFecha = new Map(maestra.map((d) => [d.fecha, d]));
   const fechasOficiales = new Set(oficiales.map((o) => o.fecha));
   const agregar = [];
   const confirmar = [];
-  const especiales = [];
   const deshabilitados = [];
   const vistos = new Set();
 
   for (const o of oficiales) {
     const m = porFecha.get(o.fecha);
-    if (MAPA_TIPOS[o.tipo]) {
-      if (vistos.has(o.fecha)) continue;
-      vistos.add(o.fecha);
-      if (!m) agregar.push({ fecha: o.fecha, tipo: MAPA_TIPOS[o.tipo], descripcion: o.nombre });
-      else if (m.habilitado === false) deshabilitados.push({ fecha: o.fecha, oficial: o.nombre, maestra: m.descripcion || '' });
-      else if (m.verificado === false && !/^feria_/.test(m.tipo)) confirmar.push({ _id: m._id, fecha: o.fecha, descripcion: m.descripcion || o.nombre });
-    } else if (o.tipo === 'especial' && (!m || m.habilitado === false)) {
-      especiales.push({ fecha: o.fecha, descripcion: o.nombre });
-    }
+    if (!MAPA_TIPOS[o.tipo]) continue; // especiales (regionales) y no laborables: fuera de la maestra nacional
+    if (vistos.has(o.fecha)) continue;
+    vistos.add(o.fecha);
+    if (!m) agregar.push({ fecha: o.fecha, tipo: MAPA_TIPOS[o.tipo], descripcion: o.nombre });
+    else if (m.habilitado === false) deshabilitados.push({ fecha: o.fecha, oficial: o.nombre, maestra: m.descripcion || '' });
+    else if (m.verificado === false && !/^feria_/.test(m.tipo)) confirmar.push({ _id: m._id, fecha: o.fecha, descripcion: m.descripcion || o.nombre });
   }
 
   const soloEnMaestra = maestra
     .filter((d) => d.habilitado !== false && TIPOS_COMPARABLES.includes(d.tipo) && !fechasOficiales.has(d.fecha))
     .map((d) => ({ fecha: d.fecha, tipo: d.tipo, descripcion: d.descripcion || '' }));
 
-  return { agregar, confirmar, especiales, soloEnMaestra, deshabilitados };
+  return { agregar, confirmar, soloEnMaestra, deshabilitados };
 }
 
 let conexionPropia = null;
@@ -195,10 +192,6 @@ async function revisarCalendarioOficial({ anios = null, aplicar = aplica(), http
 
     const claves = [
       ...(!aplicar ? r.agregar.map((a) => ({ key: `falta|${a.fecha}`, linea: `FALTA en la maestra: ${a.fecha}  ${a.tipo}  ${a.descripcion}` })) : []),
-      ...r.especiales.map((e) => ({
-        key: `especial|${e.fecha}`,
-        linea: `Feriado ESPECIAL/regional (decidir si aplica a los fueros nacionales): ${e.fecha}  ${e.descripcion}`,
-      })),
       ...r.soloEnMaestra.map((s) => ({
         key: `solo|${s.fecha}`,
         linea: `En la maestra pero NO en el oficial (¿traslado mal estimado?): ${s.fecha}  ${s.tipo}  ${s.descripcion}`,

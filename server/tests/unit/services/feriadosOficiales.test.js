@@ -18,7 +18,7 @@ describe('feriadosOficiales - calendario oficial vs. maestra', () => {
 		);
 	});
 
-	it('contra lo que genera la regla anual, detecta puentes y el feriado extraordinario; deja los especiales para revisar', () => {
+	it('contra lo que genera la regla anual, detecta puentes y el feriado extraordinario; ignora los especiales regionales', () => {
 		const maestra = cal.entradasDelAnio(2026, { feriaJulio: ['2026-07-20', '2026-07-31'] }).map((e) => ({ ...e, habilitado: true }));
 		const r = comparar(oficiales, maestra);
 		assert.deepStrictEqual(r.agregar.map((a) => [a.fecha, a.tipo]), [
@@ -27,7 +27,7 @@ describe('feriadosOficiales - calendario oficial vs. maestra', () => {
 			['2026-11-09', 'feriado_nacional'],
 			['2026-12-07', 'puente_turistico'],
 		]);
-		assert.deepStrictEqual(r.especiales.map((e) => e.fecha), ['2026-11-10', '2026-11-11']);
+		assert.ok(!r.agregar.some((a) => ['2026-11-10', '2026-11-11'].includes(a.fecha))); // solo CABA/Córdoba y PBA
 		// Los traslados estimados coinciden con el decreto: se confirman.
 		assert.deepStrictEqual(r.confirmar.map((c) => c.fecha).sort(), ['2026-06-15', '2026-08-17', '2026-10-12', '2026-11-23']);
 		assert.deepStrictEqual(r.soloEnMaestra, []);
