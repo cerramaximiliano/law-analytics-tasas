@@ -5,6 +5,7 @@ const logger = require('../../utils/logger');
 
 // Importar modelos
 const UserAnalytics = require('../../models/UserAnalytics');
+const { safeMapKey } = require('../../utils/mapKey');
 // Nota: No necesitamos importar directamente los otros modelos,
 // usaremos mongoose.connection.collection para acceder a las colecciones
 
@@ -911,11 +912,12 @@ async function generateMatterAnalytics(userId) {
                 const materiaKey = stat.materiaDisplay || stat._id;
 
                 // Capitalizar primera letra de cada palabra para consistencia visual
-                const materiaFormateada = materiaKey
+                // safeMapKey: Mongoose rechaza claves de Map con "." (materias como "ley 9.688").
+                const materiaFormateada = safeMapKey(materiaKey
                     .toLowerCase()
                     .split(' ')
                     .map(word => word.charAt(0).toUpperCase() + word.slice(1))
-                    .join(' ');
+                    .join(' '));
 
                 distribution.set(materiaFormateada, stat.count);
 
