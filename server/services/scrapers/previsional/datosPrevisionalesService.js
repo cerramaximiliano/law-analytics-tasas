@@ -568,8 +568,22 @@ function iguales(campo, a, b) {
 }
 
 /**
+ * `fuentes` es anotación (enlaces a las normas, por origen). Sumar un enlace no es un conflicto: lo cargado
+ * está contenido en lo propuesto cuando cada origen y cada enlace que ya había sigue estando.
+ */
+function fuentesContenidas(actual, propuesto) {
+	const esMapa = (v) => v && typeof v === 'object' && !Array.isArray(v);
+	if (!esMapa(actual) || !esMapa(propuesto)) return false;
+	return Object.entries(actual).every(([origen, urls]) => {
+		const nuevas = propuesto[origen];
+		return Array.isArray(urls) && Array.isArray(nuevas) && urls.every((u) => nuevas.includes(u));
+	});
+}
+
+/**
  * Diff campo a campo entre lo propuesto y lo existente (función pura).
  * Estados: 'nuevo' (no había valor), 'igual', 'conflicto' (había otro valor; no se pisa sin forzar).
+ * En `fuentes`, agregar enlaces a los ya cargados es 'nuevo'; quitar o cambiar uno sigue siendo 'conflicto'.
  * Un 0 en un campo numérico cuenta como vacío salvo en suplemento82SMVM y bono, donde 0 es un valor.
  */
 function diffMes(existente, propuesto) {
@@ -584,6 +598,8 @@ function diffMes(existente, propuesto) {
 		let estado;
 		if (!existente || actualVacio) estado = iguales(campo, actual, nuevo) ? 'igual' : 'nuevo';
 		else estado = iguales(campo, actual, nuevo) ? 'igual' : 'conflicto';
+		// fuentes: lo propuesto solo agrega enlaces a lo cargado → se completa, no es conflicto
+		if (estado === 'conflicto' && campo === 'fuentes' && fuentesContenidas(actual, nuevo)) estado = 'nuevo';
 		// suplemento82SMVM derivado de un SMVM en 0 (cargado como "sin dato"): se recalcula
 		if (estado === 'conflicto' && campo === 'suplemento82SMVM' && existente && !(existente.salarioMVM > 0)) estado = 'nuevo';
 		cambios.push({ campo, actual: actual === undefined ? null : actual, propuesto: nuevo, estado });

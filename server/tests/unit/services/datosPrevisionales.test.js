@@ -299,6 +299,16 @@ describe('datosPrevisionales - propuesta y diff', () => {
 		assert.strictEqual(b[0].estado, 'conflicto');
 	});
 
+	it('diff: sumar un enlace a las fuentes cargadas no es conflicto; quitar o cambiar uno sí', () => {
+		const cargado = { anses: ['a'], smvm: ['s'] };
+		const estado = (propuesto) => s.diffMes({ fuentes: cargado }, { fuentes: propuesto })[0].estado;
+		assert.strictEqual(estado({ anses: ['a'], bono: ['b'], smvm: ['s'] }), 'nuevo');
+		assert.strictEqual(estado({ anses: ['a', 'a2'], smvm: ['s'] }), 'nuevo');
+		assert.strictEqual(estado({ anses: ['a'], smvm: ['s'] }), 'igual');
+		assert.strictEqual(estado({ anses: ['otra'], bono: ['b'], smvm: ['s'] }), 'conflicto');
+		assert.strictEqual(estado({ anses: ['a'], bono: ['b'] }), 'conflicto');
+	});
+
 	it('parsearMonto entiende los formatos de InfoLeg', () => {
 		assert.strictEqual(s.parsearMonto('403.317,99'), 403317.99);
 		assert.strictEqual(s.parsearMonto('180.000.-'), 180000);
